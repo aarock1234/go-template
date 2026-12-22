@@ -13,6 +13,13 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// JarSnapshot is a JSON-serializable copy of a CookieJar's unexpired
+// cookies, keyed by host for host-only cookies and by leading-dot domain
+// (".example.com") for domain cookies.
+type JarSnapshot struct {
+	Cookies map[string][]*http.Cookie `json:"cookies"`
+}
+
 // CookieJar stores cookies by domain. A cookie with a Domain attribute
 // matches that domain and its subdomains; a cookie without one matches only
 // the host that set it. A cookie whose Domain attribute does not cover the
@@ -45,6 +52,10 @@ func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	now := time.Now()
 
 	for _, cookie := range cookies {
+		if cookie == nil {
+			continue
+		}
+
 		key, ok := cookieKey(u, cookie)
 		if !ok {
 			continue
@@ -104,6 +115,97 @@ func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie {
 	}
 
 	return matched
+}
+
+// All returns copies of every unexpired cookie in the jar, ordered by jar
+// key and then by when each cookie was stored.
+func (j *CookieJar) All() []*http.Cookie {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	now := time.Now()
+
+	var all []*http.Cookie
+
+	for _, key := range slices.Sorted(maps.Keys(j.cookies)) {
+		for _, cookie := range j.cookies[key] {
+			if expired(cookie, now) {
+				continue
+			}
+
+			copied := *cookie
+			all = append(all, &copied)
+		}
+	}
+
+	return all
+}
+
+// Snapshot returns a JSON-serializable copy of all unexpired cookies in the
+// jar, suitable for persistence with pkg/state.
+func (j *CookieJar) Snapshot() JarSnapshot {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	now := time.Now()
+	cookies := make(map[string][]*http.Cookie, len(j.cookies))
+
+	for key, list := range j.cookies {
+		var kept []*http.Cookie
+		for _, cookie := range list {
+			if expired(cookie, now) {
+				continue
+			}
+
+			copied := *cookie
+			kept = append(kept, &copied)
+		}
+
+		if len(kept) > 0 {
+			cookies[key] = kept
+		}
+	}
+
+	return JarSnapshot{
+		Cookies: cookies,
+	}
+}
+
+// Restore replaces the jar's contents with copies of every unexpired cookie
+// in snapshot, skipping empty keys and nil or expired entries.
+func (j *CookieJar) Restore(snapshot JarSnapshot) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	now := time.Now()
+	restored := make(map[string][]*http.Cookie, len(snapshot.Cookies))
+
+	for rawKey, list := range snapshot.Cookies {
+		key := strings.ToLower(strings.TrimSpace(rawKey))
+		if key == "" {
+			continue
+		}
+
+		var kept []*http.Cookie
+		for _, cookie := range list {
+			if cookie == nil || cookie.Name == "" || expired(cookie, now) {
+				continue
+			}
+
+			copied := *cookie
+			if copied.Expires.IsZero() && copied.MaxAge > 0 {
+				copied.Expires = now.Add(time.Duration(copied.MaxAge) * time.Second)
+			}
+
+			kept = append(kept, &copied)
+		}
+
+		if len(kept) > 0 {
+			restored[key] = kept
+		}
+	}
+
+	j.cookies = restored
 }
 
 // Clear removes every cookie from the jar.

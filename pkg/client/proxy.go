@@ -34,7 +34,7 @@ func (s ProxyScheme) String() string {
 
 // ParseProxyScheme converts a string to a ProxyScheme.
 func ParseProxyScheme(scheme string) (ProxyScheme, error) {
-	switch s := ProxyScheme(scheme); s {
+	switch s := ProxyScheme(strings.ToLower(strings.TrimSpace(scheme))); s {
 	case ProxySchemeHTTP, ProxySchemeHTTPS, ProxySchemeSOCKS5, ProxySchemeSOCKS5H:
 		return s, nil
 	default:
@@ -81,16 +81,73 @@ func (p Proxy) LogValue() slog.Value {
 	return slog.StringValue(p.String())
 }
 
-// ParseProxy parses a "host:port" or "host:port:user:pass" string into a
-// Proxy. An empty or whitespace-only string returns (nil, nil). The format
-// cannot represent IPv6 hosts or credentials containing colons. Errors
-// never include the input, which may contain credentials.
+// ParseProxy parses either a proxy URL (such as "http://user:pass@host:port",
+// "socks5h://[::1]:1080") or the shorthand "host:port" / "host:port:user:pass".
+// For a proxy URL, the URL's scheme is used; for the shorthand form, scheme
+// supplies it. An empty or whitespace-only string returns (nil, nil).
+//
+// Use the URL form for IPv6 hosts or credentials containing colons. Errors
+// never include the raw input, which may contain credentials.
 func ParseProxy(proxy string, scheme ProxyScheme) (*Proxy, error) {
 	proxy = strings.TrimSpace(proxy)
 	if proxy == "" {
 		return nil, nil
 	}
 
+	if strings.Contains(proxy, "://") {
+		return parseProxyURL(proxy)
+	}
+
+	validatedScheme, err := ParseProxyScheme(string(scheme))
+	if err != nil {
+		return nil, err
+	}
+
+	return parseProxyShorthand(proxy, validatedScheme)
+}
+
+func parseProxyURL(raw string) (*Proxy, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, errors.New("invalid proxy URL")
+	}
+
+	scheme, err := ParseProxyScheme(u.Scheme)
+	if err != nil {
+		return nil, err
+	}
+
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("proxy URL must not include a path, query, or fragment")
+	}
+
+	host := u.Hostname()
+	if host == "" {
+		return nil, errors.New("proxy host must not be empty")
+	}
+
+	port := u.Port()
+	if err := validatePort(port); err != nil {
+		return nil, err
+	}
+
+	parsed := &Proxy{
+		Scheme: scheme,
+		Host:   host,
+		Port:   port,
+	}
+
+	if u.User != nil {
+		parsed.Username = u.User.Username()
+		if password, hasPassword := u.User.Password(); hasPassword {
+			parsed.Password = password
+		}
+	}
+
+	return parsed, nil
+}
+
+func parseProxyShorthand(proxy string, scheme ProxyScheme) (*Proxy, error) {
 	fields := strings.Split(proxy, ":")
 	if len(fields) != 2 && len(fields) != 4 {
 		return nil, fmt.Errorf("got %d proxy fields, want 2 or 4", len(fields))
@@ -100,8 +157,8 @@ func ParseProxy(proxy string, scheme ProxyScheme) (*Proxy, error) {
 		return nil, errors.New("proxy fields must not be empty")
 	}
 
-	if port, err := strconv.Atoi(fields[1]); err != nil || port < 1 || port > 65535 {
-		return nil, errors.New("proxy port must be an integer between 1 and 65535")
+	if err := validatePort(fields[1]); err != nil {
+		return nil, err
 	}
 
 	parsed := &Proxy{
@@ -116,6 +173,15 @@ func ParseProxy(proxy string, scheme ProxyScheme) (*Proxy, error) {
 	}
 
 	return parsed, nil
+}
+
+func validatePort(port string) error {
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return errors.New("proxy port must be an integer between 1 and 65535")
+	}
+
+	return nil
 }
 
 // ImportProxies reads proxies from a file with one ParseProxy string per

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	http "github.com/aarock1234/fphttp/v2"
 )
@@ -20,7 +22,9 @@ type Client struct {
 	browser              http.Browser
 	platform             http.Platform
 	version              http.Version
-	proxy                *Proxy
+	proxy                atomic.Pointer[Proxy]
+	timeout              time.Duration
+	checkRedirect        func(req *http.Request, via []*http.Request) error
 	headerOverrides      http.Header
 	disableDecompression bool
 	insecureSkipVerify   bool
@@ -100,6 +104,18 @@ func (c *Client) CookieString(domain string) string {
 	return cookieHeader(c.Cookies(domain))
 }
 
+// SnapshotCookies returns a JSON-serializable copy of all unexpired cookies
+// currently held by the client.
+func (c *Client) SnapshotCookies() JarSnapshot {
+	return c.jar.Snapshot()
+}
+
+// RestoreCookies replaces the client's stored cookies with the unexpired
+// cookies from snapshot.
+func (c *Client) RestoreCookies(snapshot JarSnapshot) {
+	c.jar.Restore(snapshot)
+}
+
 // ClearCookies removes all cookies.
 func (c *Client) ClearCookies() {
 	c.jar.Clear()
@@ -110,15 +126,31 @@ func (c *Client) UserAgent() string {
 	return c.profile.Header.Get("User-Agent")
 }
 
-// Proxy returns a copy of the proxy configuration, or nil.
+// Proxy returns a copy of the active proxy configuration, or nil when using
+// the process environment proxy settings.
 func (c *Client) Proxy() *Proxy {
-	if c.proxy == nil {
+	p := c.proxy.Load()
+	if p == nil {
 		return nil
 	}
 
-	proxy := *c.proxy
+	copied := *p
 
-	return &proxy
+	return &copied
+}
+
+// SetProxy switches the proxy used for subsequent requests to a copy of p.
+// Passing nil clears the configured proxy so requests follow the
+// HTTP_PROXY, HTTPS_PROXY, and NO_PROXY environment variables.
+func (c *Client) SetProxy(p *Proxy) {
+	if p == nil {
+		c.proxy.Store(nil)
+
+		return
+	}
+
+	copied := *p
+	c.proxy.Store(&copied)
 }
 
 // Close closes idle connections. It is safe to call multiple times.

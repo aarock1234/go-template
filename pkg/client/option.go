@@ -1,6 +1,8 @@
 package client
 
 import (
+	"time"
+
 	http "github.com/aarock1234/fphttp/v2"
 )
 
@@ -19,16 +21,7 @@ func WithProfile(profile *http.Profile) Option {
 // configured proxy, after which the transport follows the HTTP_PROXY,
 // HTTPS_PROXY, and NO_PROXY environment variables.
 func WithProxy(p *Proxy) Option {
-	return func(c *Client) {
-		if p == nil {
-			c.proxy = nil
-
-			return
-		}
-
-		proxy := *p
-		c.proxy = &proxy
-	}
+	return func(c *Client) { c.SetProxy(p) }
 }
 
 // WithBrowser sets the browser the client presents.
@@ -45,6 +38,26 @@ func WithPlatform(p http.Platform) Option {
 // "152" selects its newest build; http.Latest selects the newest release.
 func WithBrowserVersion(v http.Version) Option {
 	return func(c *Client) { c.version = v }
+}
+
+// WithTimeout sets the overall time limit for requests made by the client,
+// including redirects and reading the response body. Zero disables the limit.
+func WithTimeout(d time.Duration) Option {
+	return func(c *Client) { c.timeout = d }
+}
+
+// WithCheckRedirect sets the redirect policy. Return http.ErrUseLastResponse
+// to stop following redirects and return the redirect response to the caller.
+// Nil uses fphttp's default browser redirect policy.
+func WithCheckRedirect(fn func(req *http.Request, via []*http.Request) error) Option {
+	return func(c *Client) { c.checkRedirect = fn }
+}
+
+// WithCookieJar configures the client to store and read cookies in jar,
+// allowing a caller to reuse or share cookie storage across clients. Passing
+// nil creates a new jar.
+func WithCookieJar(jar *CookieJar) Option {
+	return func(c *Client) { c.jar = jar }
 }
 
 // WithDefaultHeaderOverrides sets fields sent with every request, replacing

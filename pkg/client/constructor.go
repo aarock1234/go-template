@@ -2,7 +2,9 @@ package client
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 
 	http "github.com/aarock1234/fphttp/v2"
@@ -10,7 +12,8 @@ import (
 
 // New creates a client that sends requests as the newest Chrome release on
 // Windows unless options select another browser, platform, version, or
-// profile. An unknown browser, platform, or version returns an error.
+// profile. An unknown browser, platform, or version, or a negative timeout,
+// returns an error.
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
 		jar:      &CookieJar{},
@@ -22,6 +25,14 @@ func New(opts ...Option) (*Client, error) {
 		opt(c)
 	}
 
+	if c.timeout < 0 {
+		return nil, errors.New("client: timeout must not be negative")
+	}
+
+	if c.jar == nil {
+		c.jar = &CookieJar{}
+	}
+
 	profile, err := c.resolveProfile()
 	if err != nil {
 		return nil, fmt.Errorf("resolve browser profile: %w", err)
@@ -30,6 +41,8 @@ func New(opts ...Option) (*Client, error) {
 	c.profile = profile
 	c.http = http.NewClient(profile)
 	c.http.Jar = c.jar
+	c.http.Timeout = c.timeout
+	c.http.CheckRedirect = c.checkRedirect
 
 	if err := c.configureTransport(); err != nil {
 		return nil, err
@@ -75,8 +88,13 @@ func (c *Client) configureTransport() error {
 			InsecureSkipVerify: true, //nolint:gosec // Explicitly selected by the caller.
 		}
 	}
-	if c.proxy != nil {
-		transport.Proxy = http.ProxyURL(c.proxy.URL())
+
+	transport.Proxy = func(req *http.Request) (*url.URL, error) {
+		if proxy := c.proxy.Load(); proxy != nil {
+			return proxy.URL(), nil
+		}
+
+		return http.ProxyFromEnvironment(req)
 	}
 
 	return nil
