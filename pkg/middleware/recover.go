@@ -35,7 +35,7 @@ func Recover(next http.Handler) http.Handler {
 			)
 
 			if !rw.wrote {
-				respond.Error(rw, http.StatusInternalServerError, "internal error")
+				respond.Error(r.Context(), rw, http.StatusInternalServerError, "internal error")
 			}
 		}()
 

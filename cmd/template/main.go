@@ -10,6 +10,7 @@ import (
 	"net/http" // [server]
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time" // [server]
 
@@ -26,9 +27,22 @@ import (
 	"github.com/aarock1234/go-template/pkg/template"   // [client]
 )
 
+// [server]
+const (
+	// defaultReadHeaderTimeout caps how long the server waits for request
+	// headers, limiting slow-header attacks.
+	defaultReadHeaderTimeout = 5 * time.Second
+
+	// defaultIdleTimeout caps how long an idle keep-alive connection stays open.
+	defaultIdleTimeout = 60 * time.Second
+)
+
+// [/server]
+
 // Config holds the environment configuration for this process.
 type Config struct {
-	LogLevel slog.Level `env:"LOG_LEVEL,default=info"`
+	LogLevel  slog.Level `env:"LOG_LEVEL,default=info"`
+	LogFormat log.Format `env:"LOG_FORMAT,default=auto"`
 	// [client]
 	Proxy string `env:"PROXY"`
 	// [/client]
@@ -74,7 +88,8 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	log.SetLevel(config.LogLevel)
+	log.Configure(config.LogLevel, config.LogFormat)
+	logBuildInfo(ctx)
 
 	app := &app{
 		config: config,
@@ -109,17 +124,47 @@ func run() error {
 	return group.Wait()
 }
 
+// logBuildInfo logs embedded toolchain and VCS metadata at debug level.
+func logBuildInfo(ctx context.Context) {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return
+	}
+
+	attrs := []slog.Attr{
+		slog.String("go_version", info.GoVersion),
+	}
+
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			attrs = append(attrs, slog.String("revision", setting.Value))
+		case "vcs.modified":
+			attrs = append(attrs, slog.String("modified", setting.Value))
+		}
+	}
+
+	slog.LogAttrs(ctx, slog.LevelDebug, "build info", attrs...)
+}
+
 // [server]
 
 // serve runs the HTTP server until ctx is canceled, then shuts it down
 // within the configured timeout. A listener or shutdown failure is returned
 // even when it happens during cancellation.
 func (a *app) serve(ctx context.Context) error {
+	readHeaderTimeout := defaultReadHeaderTimeout
+	if a.config.ReadTimeout > 0 && a.config.ReadTimeout < readHeaderTimeout {
+		readHeaderTimeout = a.config.ReadTimeout
+	}
+
 	server := &http.Server{
-		Addr:         net.JoinHostPort("", a.config.Port),
-		Handler:      a.routes(),
-		ReadTimeout:  a.config.ReadTimeout,
-		WriteTimeout: a.config.WriteTimeout,
+		Addr:              net.JoinHostPort("", a.config.Port),
+		Handler:           a.routes(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       a.config.ReadTimeout,
+		WriteTimeout:      a.config.WriteTimeout,
+		IdleTimeout:       defaultIdleTimeout,
 	}
 
 	var listenConfig net.ListenConfig

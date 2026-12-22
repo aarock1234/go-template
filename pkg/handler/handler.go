@@ -37,10 +37,11 @@ func (h *Handler) GetExample(w http.ResponseWriter, r *http.Request) {
 	result, err := h.svc.Example(r.Context())
 	if err != nil {
 		writeError(r.Context(), w, err)
+
 		return
 	}
 
-	respond.JSON(w, http.StatusOK, exampleResponse{
+	respond.JSON(r.Context(), w, http.StatusOK, exampleResponse{
 		Result: result,
 	})
 }
@@ -54,22 +55,22 @@ func writeError(ctx context.Context, w http.ResponseWriter, err error) {
 			slog.ErrorContext(ctx, "request failed", slog.Any("error", err))
 		}
 
-		respond.Error(w, appErr.Status, appErr.Message)
+		respond.Error(ctx, w, appErr.Status, appErr.Message)
 
 		return
 	}
 
 	switch {
 	case errors.Is(err, apperr.ErrValidation):
-		respond.Error(w, http.StatusBadRequest, apperr.ErrValidation.Error())
+		respond.Error(ctx, w, http.StatusBadRequest, apperr.ErrValidation.Error())
 	case errors.Is(err, apperr.ErrUnauthorized):
-		respond.Error(w, http.StatusUnauthorized, apperr.ErrUnauthorized.Error())
+		respond.Error(ctx, w, http.StatusUnauthorized, apperr.ErrUnauthorized.Error())
 	case errors.Is(err, apperr.ErrNotFound):
-		respond.Error(w, http.StatusNotFound, apperr.ErrNotFound.Error())
+		respond.Error(ctx, w, http.StatusNotFound, apperr.ErrNotFound.Error())
 	case errors.Is(err, apperr.ErrConflict):
-		respond.Error(w, http.StatusConflict, apperr.ErrConflict.Error())
+		respond.Error(ctx, w, http.StatusConflict, apperr.ErrConflict.Error())
 	default:
 		slog.ErrorContext(ctx, "request failed", slog.Any("error", err))
-		respond.Error(w, http.StatusInternalServerError, "internal error")
+		respond.Error(ctx, w, http.StatusInternalServerError, "internal error")
 	}
 }

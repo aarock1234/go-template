@@ -1,20 +1,52 @@
-// Package log initializes the default slog logger with tint for colorized,
-// structured output and injects request-scoped values from context.
+// Package log initializes the default slog logger with tint or JSON output
+// and injects request-scoped values from context.
 //
-// Importing the package installs the logger. Its level starts at the
-// LOG_LEVEL process environment variable (default info) and can be changed
-// with SetLevel once configuration is loaded.
+// Importing the package installs the logger. Its level and format start from
+// the LOG_LEVEL (default info) and LOG_FORMAT (default auto) process
+// environment variables and can be updated with Configure or SetLevel once
+// configuration is loaded.
 package log
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/lmittmann/tint"
 	"github.com/mattn/go-colorable"
 	"github.com/mattn/go-isatty"
 )
+
+// Format selects how log records are serialized.
+type Format string
+
+const (
+	// FormatAuto writes colorized text to a terminal and JSON otherwise.
+	FormatAuto Format = "auto"
+	// FormatText always writes human-readable text, with color on terminals.
+	FormatText Format = "text"
+	// FormatJSON always writes structured JSON records.
+	FormatJSON Format = "json"
+)
+
+// String returns the format name.
+func (f Format) String() string {
+	return string(f)
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler for configuration loading.
+func (f *Format) UnmarshalText(text []byte) error {
+	switch value := Format(strings.ToLower(strings.TrimSpace(string(text)))); value {
+	case FormatAuto, FormatText, FormatJSON:
+		*f = value
+
+		return nil
+	default:
+		return fmt.Errorf("invalid log format %q, want auto, text, or json", text)
+	}
+}
 
 type contextKey int
 
@@ -27,24 +59,47 @@ const (
 var level slog.LevelVar
 
 func init() {
-	// An unset or invalid LOG_LEVEL keeps the info level; configuration
-	// loading validates the value later.
+	// An unset or invalid LOG_LEVEL or LOG_FORMAT keeps the default;
+	// configuration loading validates both values later.
 	_ = level.UnmarshalText([]byte(os.Getenv("LOG_LEVEL")))
 
-	w := os.Stdout
+	format := FormatAuto
+	_ = format.UnmarshalText([]byte(os.Getenv("LOG_FORMAT")))
 
-	slog.SetDefault(slog.New(&ContextHandler{
-		Handler: tint.NewTextHandler(colorable.NewColorable(w), &tint.Options{
-			TimeFormat: "Mon, Jan 2 2006, 3:04:05 pm MST",
-			NoColor:    !isatty.IsTerminal(w.Fd()),
-			Level:      &level,
-		}),
-	}))
+	install(format)
+}
+
+// Configure sets the minimum level and output format of the default logger.
+func Configure(l slog.Level, format Format) {
+	level.Set(l)
+	install(format)
 }
 
 // SetLevel changes the minimum level of the default logger.
 func SetLevel(l slog.Level) {
 	level.Set(l)
+}
+
+func install(format Format) {
+	slog.SetDefault(slog.New(&ContextHandler{
+		Handler: newHandler(os.Stdout, format),
+	}))
+}
+
+func newHandler(w *os.File, format Format) slog.Handler {
+	terminal := isatty.IsTerminal(w.Fd())
+
+	if format == FormatJSON || (format == FormatAuto && !terminal) {
+		return slog.NewJSONHandler(w, &slog.HandlerOptions{
+			Level: &level,
+		})
+	}
+
+	return tint.NewTextHandler(colorable.NewColorable(w), &tint.Options{
+		TimeFormat: "Mon, Jan 2 2006, 3:04:05 pm MST",
+		NoColor:    !terminal,
+		Level:      &level,
+	})
 }
 
 // WithIdempotencyKey returns a copy of ctx carrying the given idempotency key.

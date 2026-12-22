@@ -20,8 +20,8 @@ type healthResponse struct {
 
 // Live reports that the process is running. It checks no dependencies, so
 // an unavailable database never causes a liveness restart.
-func Live(w http.ResponseWriter, _ *http.Request) {
-	respond.JSON(w, http.StatusOK, healthResponse{
+func Live(w http.ResponseWriter, r *http.Request) {
+	respond.JSON(r.Context(), w, http.StatusOK, healthResponse{
 		Status: "ok",
 	})
 }
@@ -32,12 +32,12 @@ func Ready(p Pinger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := p.Ping(r.Context()); err != nil {
 			slog.WarnContext(r.Context(), "readiness check failed", slog.Any("error", err))
-			respond.Error(w, http.StatusServiceUnavailable, "unavailable")
+			respond.Error(r.Context(), w, http.StatusServiceUnavailable, "unavailable")
 
 			return
 		}
 
-		respond.JSON(w, http.StatusOK, healthResponse{
+		respond.JSON(r.Context(), w, http.StatusOK, healthResponse{
 			Status: "ok",
 		})
 	}
