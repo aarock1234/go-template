@@ -1,5 +1,5 @@
 // Package db wraps pgxpool with sqlc-generated queries, transaction helpers,
-// and advisory lock support.
+// advisory locks, and PostgreSQL error helpers.
 //
 //go:generate go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate -f sqlc.yaml
 package db
@@ -11,14 +11,48 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/aarock1234/go-template/pkg/db/sqlc"
 )
 
-// cleanupTimeout bounds a rollback or an unlock that runs after the
-// caller's context may already be canceled.
-const cleanupTimeout = 5 * time.Second
+const (
+	// cleanupTimeout bounds a rollback or an unlock that runs after the
+	// caller's context may already be canceled.
+	cleanupTimeout = 5 * time.Second
+
+	sqlStateUniqueViolation     = "23505"
+	sqlStateForeignKeyViolation = "23503"
+)
+
+// Option configures a database connection pool.
+type Option func(*pgxpool.Config)
+
+// WithMaxConns sets the maximum number of connections in the pool.
+func WithMaxConns(n int32) Option {
+	return func(c *pgxpool.Config) { c.MaxConns = n }
+}
+
+// WithMinConns sets the minimum number of idle connections kept in the pool.
+func WithMinConns(n int32) Option {
+	return func(c *pgxpool.Config) { c.MinConns = n }
+}
+
+// WithMaxConnLifetime sets the maximum duration a connection may be reused.
+func WithMaxConnLifetime(d time.Duration) Option {
+	return func(c *pgxpool.Config) { c.MaxConnLifetime = d }
+}
+
+// WithMaxConnIdleTime sets the maximum duration a connection may sit idle.
+func WithMaxConnIdleTime(d time.Duration) Option {
+	return func(c *pgxpool.Config) { c.MaxConnIdleTime = d }
+}
+
+// WithHealthCheckPeriod sets how often idle connections are checked.
+func WithHealthCheckPeriod(d time.Duration) Option {
+	return func(c *pgxpool.Config) { c.HealthCheckPeriod = d }
+}
 
 // DB provides a connection pool with query execution and transaction support.
 type DB struct {
@@ -26,10 +60,23 @@ type DB struct {
 	*sqlc.Queries
 }
 
-// New creates a connection pool for url and pings the database to verify
-// connectivity.
-func New(ctx context.Context, url string) (*DB, error) {
-	pool, err := pgxpool.New(ctx, url)
+// New creates a connection pool for url, applies opts, and pings the
+// database to verify connectivity.
+func New(ctx context.Context, url string, opts ...Option) (*DB, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database config: %w", err)
+	}
+
+	for _, opt := range opts {
+		opt(cfg)
+	}
+
+	if err := validatePoolConfig(cfg); err != nil {
+		return nil, err
+	}
+
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create pool: %w", err)
 	}
@@ -46,6 +93,25 @@ func New(ctx context.Context, url string) (*DB, error) {
 	}, nil
 }
 
+func validatePoolConfig(cfg *pgxpool.Config) error {
+	switch {
+	case cfg.MaxConns < 0:
+		return errors.New("db: max conns must not be negative")
+	case cfg.MinConns < 0:
+		return errors.New("db: min conns must not be negative")
+	case cfg.MaxConns > 0 && cfg.MinConns > cfg.MaxConns:
+		return errors.New("db: min conns must not exceed max conns")
+	case cfg.MaxConnLifetime < 0:
+		return errors.New("db: max conn lifetime must not be negative")
+	case cfg.MaxConnIdleTime < 0:
+		return errors.New("db: max conn idle time must not be negative")
+	case cfg.HealthCheckPeriod < 0:
+		return errors.New("db: health check period must not be negative")
+	default:
+		return nil
+	}
+}
+
 // Close shuts down the connection pool.
 func (d *DB) Close() {
 	d.pool.Close()
@@ -54,6 +120,27 @@ func (d *DB) Close() {
 // Ping verifies connectivity to the database.
 func (d *DB) Ping(ctx context.Context) error {
 	return d.pool.Ping(ctx)
+}
+
+// IsNotFound reports whether err represents a missing row.
+func IsNotFound(err error) bool {
+	return errors.Is(err, pgx.ErrNoRows)
+}
+
+// IsUniqueViolation reports whether err is a PostgreSQL unique constraint violation.
+func IsUniqueViolation(err error) bool {
+	return hasSQLState(err, sqlStateUniqueViolation)
+}
+
+// IsForeignKeyViolation reports whether err is a PostgreSQL foreign key violation.
+func IsForeignKeyViolation(err error) bool {
+	return hasSQLState(err, sqlStateForeignKeyViolation)
+}
+
+func hasSQLState(err error, code string) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+
+	return ok && pgErr.Code == code
 }
 
 // TryAdvisoryLock attempts to take the session-level Postgres advisory lock
