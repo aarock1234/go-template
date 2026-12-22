@@ -24,7 +24,6 @@ services:
           target: /app
           ignore:
             - .git/
-            - .agents/
             - bin/
             - go.work
             - go.work.sum

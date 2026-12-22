@@ -42,5 +42,4 @@ LICENSE
 
 # CI / tooling
 .github/
-.agents/
 node_modules/
