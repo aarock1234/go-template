@@ -1,11 +1,15 @@
 // Package worker provides generic bounded-concurrency primitives for
 // processing items in parallel with context cancellation.
 //
-// Every function runs at most concurrency calls of fn at a time, stops
-// starting new calls after the first failure or after ctx is canceled, and
-// waits for every started call before returning. It returns the first error
-// from fn, or ctx's error if ctx was canceled before all items were
-// processed. fn must observe its context to stop early.
+// Run, Map, RunIter, and MapIter stop starting new calls after the first
+// failure or after ctx is canceled, wait for every started call, and return
+// the first error.
+//
+// Collect and CollectIter record each item's outcome independently so a
+// single failure does not cancel sibling items, stopping only when ctx is
+// canceled.
+//
+// In every function, fn must observe its context to stop early.
 package worker
 
 import (
@@ -20,6 +24,12 @@ import (
 
 // ErrInvalidConcurrency is returned when concurrency is less than one.
 var ErrInvalidConcurrency = errors.New("concurrency must be at least 1")
+
+// Result holds the outcome of processing one item in Collect or CollectIter.
+type Result[R any] struct {
+	Value R
+	Err   error
+}
 
 // Run calls fn for each item.
 func Run[T any](
@@ -125,6 +135,115 @@ func MapIter[T, R any](
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+
+	return results, nil
+}
+
+// Collect calls fn for each item without stopping on individual item errors,
+// returning one Result per item in input order. If ctx is canceled before
+// all items finish, Collect waits for started calls and returns (nil, ctx.Err()).
+func Collect[T, R any](
+	ctx context.Context,
+	items []T,
+	concurrency int,
+	fn func(context.Context, T) (R, error),
+) ([]Result[R], error) {
+	if concurrency < 1 {
+		return nil, ErrInvalidConcurrency
+	}
+
+	results := make([]Result[R], len(items))
+
+	var group errgroup.Group
+	group.SetLimit(concurrency)
+
+	for i, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
+
+		group.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
+			value, err := fn(ctx, item)
+			results[i] = Result[R]{
+				Value: value,
+				Err:   err,
+			}
+
+			return nil
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return results, nil
+}
+
+// CollectIter calls fn for each item from seq without stopping on individual
+// item errors, returning one Result per item in the order seq produced them.
+// If ctx is canceled before seq finishes, CollectIter waits for started calls
+// and returns (nil, ctx.Err()).
+func CollectIter[T, R any](
+	ctx context.Context,
+	seq iter.Seq[T],
+	concurrency int,
+	fn func(context.Context, T) (R, error),
+) ([]Result[R], error) {
+	if concurrency < 1 {
+		return nil, ErrInvalidConcurrency
+	}
+
+	var (
+		mu      sync.Mutex
+		results []Result[R]
+		group   errgroup.Group
+	)
+	group.SetLimit(concurrency)
+
+	for item := range enumerate(seq) {
+		if ctx.Err() != nil {
+			break
+		}
+
+		group.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
+			value, err := fn(ctx, item.value)
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if item.index >= len(results) {
+				results = append(results, make([]Result[R], item.index+1-len(results))...)
+			}
+
+			results[item.index] = Result[R]{
+				Value: value,
+				Err:   err,
+			}
+
+			return nil
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 

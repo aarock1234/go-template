@@ -33,6 +33,35 @@ type config struct {
 	retryIf      func(error) bool
 }
 
+// afterError wraps a retryable error with a caller-supplied wait duration,
+// such as a parsed HTTP Retry-After header.
+type afterError struct {
+	err   error
+	delay time.Duration
+}
+
+func (e *afterError) Error() string {
+	return e.err.Error()
+}
+
+func (e *afterError) Unwrap() error {
+	return e.err
+}
+
+// After wraps err so Do and DoValue wait delay (capped at the configured
+// max delay) before the next attempt instead of computing exponential
+// backoff. Passing a nil err returns nil; negative delays are treated as 0.
+func After(err error, delay time.Duration) error {
+	if err == nil {
+		return nil
+	}
+
+	return &afterError{
+		err:   err,
+		delay: max(delay, 0),
+	}
+}
+
 // WithMaxAttempts sets the maximum number of attempts, including the first.
 // A value of 1 means no retries. Default: 3.
 func WithMaxAttempts(n int) Option {
@@ -79,7 +108,8 @@ func (c *config) validate() error {
 // Do calls fn until it returns nil, it returns an error that is not
 // retryable, ctx is canceled, or the maximum number of attempts is reached.
 // Between attempts it sleeps for a random duration in
-// [0, min(initialDelay*multiplier^retry, maxDelay)).
+// [0, min(initialDelay*multiplier^retry, maxDelay)), or for the delay carried
+// by After (capped at maxDelay).
 //
 // On exhaustion the error wraps the last failure. On cancellation it wraps
 // both ctx's error and the last failure, so errors.Is reports either.
@@ -119,12 +149,46 @@ func Do(ctx context.Context, fn func(ctx context.Context) error, opts ...Option)
 			break
 		}
 
-		if err := sleep(ctx, backoff(attempt, cfg)); err != nil {
+		if err := sleep(ctx, nextDelay(attempt, lastErr, cfg)); err != nil {
 			return canceled(err, lastErr)
 		}
 	}
 
 	return fmt.Errorf("retry: after %d attempts: %w", cfg.maxAttempts, lastErr)
+}
+
+// DoValue calls fn like Do and returns the value produced by the successful
+// attempt, or the zero value of T on failure.
+func DoValue[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opts ...Option) (T, error) {
+	var value T
+
+	err := Do(ctx, func(ctx context.Context) error {
+		v, err := fn(ctx)
+		if err != nil {
+			return err
+		}
+
+		value = v
+
+		return nil
+	}, opts...)
+	if err != nil {
+		var zero T
+
+		return zero, err
+	}
+
+	return value, nil
+}
+
+// nextDelay chooses the delay before the next attempt, preferring an explicit
+// After hint (capped at cfg.maxDelay) over full-jitter exponential backoff.
+func nextDelay(attempt int, lastErr error, cfg config) time.Duration {
+	if after, ok := errors.AsType[*afterError](lastErr); ok {
+		return min(after.delay, cfg.maxDelay)
+	}
+
+	return backoff(attempt, cfg)
 }
 
 // canceled reports that retrying stopped because of ctxErr.
@@ -152,6 +216,10 @@ func sleep(ctx context.Context, d time.Duration) error {
 // backoff returns the full-jitter delay before the retry that follows the
 // given zero-based attempt.
 func backoff(attempt int, cfg config) time.Duration {
+	if cfg.initialDelay <= 0 || cfg.maxDelay <= 0 {
+		return 0
+	}
+
 	ceiling := cfg.maxDelay
 
 	// Comparing as floats keeps an exponential overflow from wrapping.
