@@ -1,5 +1,6 @@
 // Setup configures a freshly scaffolded project by removing the features it
-// does not need, then deletes itself.
+// does not need, adopting the project's module path and application name,
+// and then deleting itself.
 //
 // Without -y, an interactive form asks which features to keep, starting from
 // the flag values. With -y, the flags alone decide:
@@ -11,6 +12,8 @@
 // The flags are:
 //
 //	-y                 apply without prompting
+//	-name              application binary and cmd/ directory name
+//	                   (default derived from go.mod when scaffolded)
 //	-server            keep the HTTP server (default true)
 //	-client            keep the HTTP client (default true)
 //	-docker            keep the Docker files (default true)
@@ -27,14 +30,11 @@
 // a full-line "# [tag]" or "// [tag]" to the matching "[/tag]", and blocks
 // may nest. A trailing comment made only of tags, as in
 // `"net/http" // [server]`, marks a single line, which is removed when any of
-// its tags is. Markdown has neither comment style, so README.md writes both
-// kinds of marker as an HTML comment, "<!-- [tag] -->", which a renderer
-// hides outside code fences. After removing the sections of disabled
-// features, setup strips the remaining markers and runs go mod tidy and
-// go fmt.
-//
-// Setup also points tool configuration that names the template's module
-// path, such as the import grouping in .golangci.yml, at the project's own.
+// its tags is. Markdown has neither comment style, so README.md and
+// AGENTS.md write both kinds of marker as an HTML comment, "<!-- [tag] -->",
+// which a renderer hides outside code fences. After removing the sections of
+// disabled features, setup strips the remaining markers, adopts the project
+// identity, and runs go mod tidy and go fmt.
 package main
 
 import (
@@ -105,6 +105,7 @@ func parseFlags(args []string) (c config, yes bool, err error) {
 
 	flags := flag.NewFlagSet("setup", flag.ExitOnError)
 	flags.BoolVar(&yes, "y", false, "apply without prompting")
+	flags.StringVar(&c.appName, "name", "", "application binary and cmd/ directory `name` (default derived from go.mod)")
 	flags.BoolVar(&c.server, "server", true, "keep the HTTP server")
 	flags.BoolVar(&c.client, "client", true, "keep the HTTP client")
 	flags.BoolVar(&c.docker, "docker", true, "keep the Docker files")
@@ -130,6 +131,13 @@ func parseFlags(args []string) (c config, yes bool, err error) {
 
 	if flags.NArg() > 0 {
 		return config{}, false, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+
+	c.appName = strings.TrimSpace(c.appName)
+	if c.appName != "" {
+		if err := validateAppName(c.appName); err != nil {
+			return config{}, false, err
+		}
 	}
 
 	if isSet(flags, flagPostgresHosting) {
@@ -192,7 +200,7 @@ func parsePackages(list string) ([]string, error) {
 }
 
 // apply removes everything c disables, strips the remaining markers, deletes
-// the setup command, points tool configuration at the project's module path,
+// the setup command, adopts the project's module path and application name,
 // and tidies the module. Malformed markers abort before anything changes. A
 // failed file or directory change does not stop the remaining steps but makes
 // apply return an error. So does a failed or interrupted go mod tidy or go
@@ -210,7 +218,7 @@ func apply(ctx context.Context, c config) error {
 	changeErr := errors.Join(
 		rewriteFiles(files, removal.tags),
 		removePaths(removal.paths),
-		adoptModulePath(),
+		adoptProjectIdentity(c.appName),
 	)
 
 	tidyErr := errors.Join(

@@ -80,6 +80,7 @@ const (
 	fileDockerignore = ".dockerignore"
 	fileGolangci     = ".golangci.yml"
 	fileReadme       = "README.md"
+	fileAgents       = "AGENTS.md"
 )
 
 // markedFiles lists every file that may contain markers. Removing a feature
@@ -91,6 +92,7 @@ var markedFiles = []string{
 	fileEnvExample,
 	fileCompose,
 	fileReadme,
+	fileAgents,
 }
 
 // feature describes what to delete when a feature is disabled.
@@ -193,6 +195,7 @@ func packageNames() []string {
 
 // config holds the choices that decide which features the project keeps.
 type config struct {
+	appName   string
 	server    bool
 	client    bool
 	docker    bool

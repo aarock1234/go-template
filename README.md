@@ -1,12 +1,12 @@
 # go-template
 
+<!-- [setup] -->
+
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![License](https://img.shields.io/badge/License-Elastic_2.0-blue)
 ![CI](https://github.com/aarock1234/go-template/actions/workflows/ci.yaml/badge.svg)
 
 An opinionated Go project template for scraper, bot, and service workloads. Batteries included: a TLS-fingerprinted HTTP client via [`fphttp`](https://github.com/aarock1234/fphttp), an HTTP server with graceful shutdown, exponential backoff, bounded concurrency, crash-safe file-backed state, PostgreSQL, and structured logging.
-
-<!-- [setup] -->
 
 ## Quick Start
 
@@ -22,7 +22,7 @@ Scaffold a new project, which clones the template and rewrites all import paths 
 gonew github.com/aarock1234/go-template@latest github.com/you/myproject
 ```
 
-Then choose the features you need. Setup removes the rest, strips its markers, tidies modules, and deletes itself:
+Then choose the features you need. Setup removes the rest, strips its markers, renames `cmd/template` to your module name, tidies modules, and deletes itself:
 
 ```bash
 make setup                                          # interactive
@@ -30,18 +30,21 @@ make setup ARGS="-y"                                # accept every default
 make setup ARGS="-y -server=false -packages=retry"  # scraper only, keep pkg/retry
 ```
 
-Flags: `-server`, `-client`, `-docker`, `-postgres` (default `true`), `-postgres-hosting` (`docker` or `external`), `-packages` (comma-separated: `worker`, `retry`, `state`, `cycle`, `fake`, `ptr`), and `-y` to skip the form.
+Flags: `-name`, `-server`, `-client`, `-docker`, `-postgres` (default `true`), `-postgres-hosting` (`docker` or `external`), `-packages` (comma-separated: `worker`, `retry`, `state`, `cycle`, `fake`, `ptr`), and `-y` to skip the form.
 
 <!-- [/setup] -->
 
 ## Setup
 
-**Prerequisites:** [Go 1.27+](https://go.dev/dl/), and [Docker](https://docs.docker.com/get-docker/) for the container and database targets. Tools such as golangci-lint, goose, and sqlc run through `go run` at pinned versions.
+**Prerequisites:**
+
+- [Go 1.27+](https://go.dev/dl/). Development tools run through `go run` at pinned versions.
+- [Docker](https://docs.docker.com/get-docker/) for the container and bundled database targets. <!-- [docker] -->
 
 1. Replace `pkg/template` with your own domain logic <!-- [client] -->
-2. Wire your services in `cmd/template/main.go`
-3. Add migrations with `make migrate-new name=<name>`, queries to `pkg/db/queries/`, then run `make generate` <!-- [postgres] -->
-4. Copy and configure your environment:
+1. Wire your services in `cmd/template/main.go`
+1. Add migrations with `make migrate-new name=<name>`, queries to `pkg/db/queries/`, then run `make generate` <!-- [postgres] -->
+1. Copy and configure your environment:
 
 ```bash
 cp .env.example .env
@@ -80,30 +83,29 @@ The entrypoint runs each enabled workload concurrently: the HTTP server until it
 
 ## Project Structure
 
-| Path              | Purpose                                                               |
-| ----------------- | --------------------------------------------------------------------- |
-| `.agents/skills/` | go-style coding guide for AI agents                                   |
-| `cmd/setup/`      | interactive feature selection (deletes itself)                        | <!-- [setup] -->
-| `cmd/template/`   | entrypoint: config, dependencies, workloads                           |
-| `pkg/apperr/`     | application error types and sentinels                                 | <!-- [server] -->
-| `pkg/client/`     | fphttp client: TLS/HTTP2 fingerprints, cookies, redirects, proxies    | <!-- [client] -->
-| `pkg/cycle/`      | thread-safe round-robin file-backed line rotation                     | <!-- [cycle] -->
-| `pkg/db/`         | PostgreSQL pool, sqlc queries, transactions, advisory locks           | <!-- [postgres] -->
-| `pkg/env/`        | .env loader and struct-tag config parsing                             |
-| `pkg/fake/`       | fake data generation                                                  | <!-- [fake] -->
-| `pkg/handler/`    | HTTP handlers, liveness and readiness probes                          | <!-- [server] -->
-| `pkg/log/`        | slog with tint and request-scoped context values                      |
-| `pkg/middleware/` | request ID, request logging, panic recovery                           | <!-- [server] -->
-| `pkg/ptr/`        | nil-safe pointer helpers                                              | <!-- [ptr] -->
-| `pkg/respond/`    | JSON response helpers                                                 | <!-- [server] -->
-| `pkg/retry/`      | exponential backoff with full jitter                                  | <!-- [retry] -->
-| `pkg/service/`    | business logic behind consumer-defined interfaces                     | <!-- [server] [postgres] -->
-| `pkg/state/`      | file-backed JSON state with locking and atomic saves                  | <!-- [state] -->
-| `pkg/template/`   | example client workload (replace this)                                | <!-- [client] -->
-| `pkg/worker/`     | bounded-concurrency primitives via errgroup                           | <!-- [worker] -->
-| `Dockerfile`      | multi-stage: dev, builder (multi-arch), production (Alpine, non-root) | <!-- [docker] -->
-| `compose.yaml`    | app and PostgreSQL with docker compose watch                          | <!-- [docker] -->
-| `Makefile`        | run `make` to list targets                                            |
+| Path              | Purpose                                                                |
+| ----------------- | ---------------------------------------------------------------------- |
+| `cmd/setup/`      | interactive feature selection (deletes itself)                         | <!-- [setup] -->
+| `cmd/template/`   | entrypoint: config, dependencies, workloads                            |
+| `pkg/apperr/`     | application error types and sentinels                                  | <!-- [server] -->
+| `pkg/client/`     | fphttp client: TLS/HTTP2 fingerprints, cookies, redirects, proxies     | <!-- [client] -->
+| `pkg/cycle/`      | thread-safe round-robin file-backed line rotation                      | <!-- [cycle] -->
+| `pkg/db/`         | PostgreSQL pool, sqlc queries, transactions, advisory locks, pg errors | <!-- [postgres] -->
+| `pkg/env/`        | .env loader and struct-tag config parsing                              |
+| `pkg/fake/`       | fake data generation                                                   | <!-- [fake] -->
+| `pkg/handler/`    | HTTP handlers, liveness and readiness probes                           | <!-- [server] -->
+| `pkg/log/`        | slog with tint/JSON output and request-scoped context values           |
+| `pkg/middleware/` | request ID, request logging, panic recovery                            | <!-- [server] -->
+| `pkg/ptr/`        | nil-safe pointer helpers                                               | <!-- [ptr] -->
+| `pkg/respond/`    | strict JSON request decoding and response helpers                      | <!-- [server] -->
+| `pkg/retry/`      | exponential backoff with full jitter, `After` delays, and `DoValue`    | <!-- [retry] -->
+| `pkg/service/`    | business logic behind consumer-defined interfaces                      | <!-- [server] [postgres] -->
+| `pkg/state/`      | file-backed JSON state with locking and atomic saves                   | <!-- [state] -->
+| `pkg/template/`   | example client workload (replace this)                                 | <!-- [client] -->
+| `pkg/worker/`     | bounded-concurrency primitives (fail-fast and continue-on-error)       | <!-- [worker] -->
+| `Dockerfile`      | multi-stage: dev, builder (multi-arch), production (Alpine, non-root)  | <!-- [docker] -->
+| `compose.yaml`    | app and PostgreSQL with docker compose watch                           | <!-- [docker] -->
+| `Makefile`        | run `make` to list targets                                             |
 
 ## Development
 
@@ -115,7 +117,7 @@ The entrypoint runs each enabled workload concurrently: the HTTP server until it
 | `make format`   | Format with gofmt and goimports       |
 | `make fix`      | Modernize code via `go fix`           |
 | `make test`     | Run tests with the race detector      |
-| `make generate` | Run code generation (`sqlc generate`) |
+| `make generate` | Run code generation (`sqlc generate`) | <!-- [postgres] -->
 
 <!-- [postgres] -->
 
@@ -170,15 +172,16 @@ git push origin v1.2.3
 
 Configured via environment variables, loaded from `.env` when present. Process environment variables take precedence.
 
-| Variable           | Required | Default | Description                                        |
-| ------------------ | -------- | ------- | -------------------------------------------------- |
-| `LOG_LEVEL`        | No       | `info`  | `debug`, `info`, `warn`, `error`                   |
-| `PROXY`            | No       | none    | Client proxy: `host:port` or `host:port:user:pass` | <!-- [client] -->
-| `DATABASE_URL`     | Yes      | none    | PostgreSQL connection string                       | <!-- [postgres] -->
-| `PORT`             | No       | `8080`  | HTTP server port                                   | <!-- [server] -->
-| `READ_TIMEOUT`     | No       | `10s`   | Server read timeout                                | <!-- [server] -->
-| `WRITE_TIMEOUT`    | No       | `10s`   | Server write timeout                               | <!-- [server] -->
-| `SHUTDOWN_TIMEOUT` | No       | `10s`   | Graceful shutdown deadline                         | <!-- [server] -->
+| Variable           | Required | Default | Description                                                                   |
+| ------------------ | -------- | ------- | ----------------------------------------------------------------------------- |
+| `LOG_LEVEL`        | No       | `info`  | `debug`, `info`, `warn`, `error`                                              |
+| `LOG_FORMAT`       | No       | `auto`  | `auto` (text on TTY, json otherwise), `text`, `json`                          |
+| `PROXY`            | No       | none    | Client proxy URL (`http://user:pass@host:port`, `socks5h://...`) or shorthand | <!-- [client] -->
+| `DATABASE_URL`     | Yes      | none    | PostgreSQL connection string                                                  | <!-- [postgres] -->
+| `PORT`             | No       | `8080`  | HTTP server port                                                              | <!-- [server] -->
+| `READ_TIMEOUT`     | No       | `10s`   | Server read timeout                                                           | <!-- [server] -->
+| `WRITE_TIMEOUT`    | No       | `10s`   | Server write timeout                                                          | <!-- [server] -->
+| `SHUTDOWN_TIMEOUT` | No       | `10s`   | Graceful shutdown deadline                                                    | <!-- [server] -->
 
 <!-- [client] -->
 
@@ -191,17 +194,15 @@ browsers, platforms, and versions return errors.
 `Do` sends a request as a page load. Set `req.Destination` and `req.Initiator`
 to send it as a `fetch()`, script, or image instead; fphttp derives the
 `Sec-Fetch-*`, `Origin`, `Referer`, and `Accept` headers, the header order, and
-the cookie rules from them. The template keeps its own cookie jar, cookie
-serializer, and proxy configuration. `client.WithDefaultHeaderOverrides`
+the cookie rules from them. The template keeps its own cookie jar (with
+`SnapshotCookies` / `RestoreCookies` for persistence), cookie serializer, and
+dynamic proxy configuration (`WithProxy`, `SetProxy`, `WithTimeout`,
+`WithCheckRedirect`, `WithCookieJar`). `client.WithDefaultHeaderOverrides`
 replaces headers on every request; an empty value suppresses a header.
 
 Enable `client.WithInsecureSkipVerify(true)` only for targets that require it.
 
 <!-- [/client] -->
-
-## Style Guide
-
-Read [STYLE.md](STYLE.md) for the readability philosophy and concrete examples, and [AGENTS.md](AGENTS.md) for repository instructions. Detailed language guidance lives in the local [go-style skill](.agents/skills/go-style/SKILL.md). Tests require an explicit request.
 
 ## License
 
