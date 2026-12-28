@@ -69,14 +69,13 @@ func (p Proxy) URL() *url.URL {
 	return u
 }
 
-// String returns the proxy URL with its password redacted, so both a Proxy
-// and a *Proxy format safely.
+// String returns the full proxy URL, including credentials when present,
+// so both a Proxy and a *Proxy format cleanly.
 func (p Proxy) String() string {
-	return p.URL().Redacted()
+	return p.URL().String()
 }
 
-// LogValue implements slog.LogValuer, so a logged Proxy never includes its
-// password.
+// LogValue implements slog.LogValuer, formatting a logged Proxy as its URL.
 func (p Proxy) LogValue() slog.Value {
 	return slog.StringValue(p.String())
 }
